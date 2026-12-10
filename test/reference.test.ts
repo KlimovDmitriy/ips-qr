@@ -111,3 +111,22 @@ describe('model97Control input', () => {
     expect(isModel97Valid(123 as unknown as string)).toBe(false)
   })
 })
+
+describe('non-ASCII look-alikes of Latin letters', () => {
+  // toUpperCase would turn them into SS, S and I and the check would pass for other characters.
+  const looks = ['ß', 'ſ', 'ı', 'ﬁ']
+
+  it.each(looks)('model97Control rejects %s', (ch) => {
+    expect(() => model97Control(`12${ch}`)).toThrow(RangeError)
+  })
+
+  it.each(looks)('isModel97Valid rejects %s', (ch) => {
+    expect(isModel97Valid(`81AB12${ch}`)).toBe(false)
+    expect(isModel97Valid(`81${ch}`)).toBe(false)
+  })
+
+  it.each(looks)('normalizeReference keeps %s so validation can see it', (ch) => {
+    expect(normalizeReference('97', `12${ch}`)).toBe(`12${ch}`)
+    expect(normalizeReference('97', 'ab12')).toBe('AB12')
+  })
+})
