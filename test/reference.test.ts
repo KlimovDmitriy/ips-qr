@@ -90,3 +90,43 @@ describe('describeModel97 (ePlati / eUprava structures, Pravilnik cl. 14a, 24b, 
     expect(describeModel97('')).toBeNull()
   })
 })
+
+describe('model97Control input', () => {
+  it('throws RangeError unless the body is digits and Latin capital letters', () => {
+    for (const body of ['', '12 34-56x'.replace('x', 'č'), '12|34', '12.34', 'ЖЖ12', '1\u0000', '--']) {
+      expect(() => model97Control(body), JSON.stringify(body)).toThrow(RangeError)
+    }
+    for (const body of [undefined, null, 123, {}, ['12']]) {
+      expect(() => model97Control(body as unknown as string)).toThrow(RangeError)
+    }
+  })
+
+  it('still ignores dashes, spaces and case', () => {
+    expect(model97Control('3220-000 111111111-000')).toBe('16')
+    expect(model97Control('ab12')).toBe('81')
+  })
+
+  it('isModel97Valid returns false on non-strings', () => {
+    expect(isModel97Valid(undefined as unknown as string)).toBe(false)
+    expect(isModel97Valid(123 as unknown as string)).toBe(false)
+  })
+})
+
+describe('non-ASCII look-alikes of Latin letters', () => {
+  // toUpperCase would turn them into SS, S and I and the check would pass for other characters.
+  const looks = ['ß', 'ſ', 'ı', 'ﬁ']
+
+  it.each(looks)('model97Control rejects %s', (ch) => {
+    expect(() => model97Control(`12${ch}`)).toThrow(RangeError)
+  })
+
+  it.each(looks)('isModel97Valid rejects %s', (ch) => {
+    expect(isModel97Valid(`81AB12${ch}`)).toBe(false)
+    expect(isModel97Valid(`81${ch}`)).toBe(false)
+  })
+
+  it.each(looks)('normalizeReference keeps %s so validation can see it', (ch) => {
+    expect(normalizeReference('97', `12${ch}`)).toBe(`12${ch}`)
+    expect(normalizeReference('97', 'ab12')).toBe('AB12')
+  })
+})

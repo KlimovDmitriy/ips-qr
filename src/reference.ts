@@ -1,12 +1,16 @@
 import { lettersToDigits, mod97 } from './mod97'
 
+/** Upper-cases a-z only: `toUpperCase` would turn the German sharp s into SS and a dotless i into I. */
+const upperAscii = (s: string): string => s.replace(/[a-z]/g, c => c.toUpperCase())
+
 /**
- * Reference as it goes into tag RO: for model 97 dashes are dropped and letters are upper-cased,
- * for other models dashes are kept. Whitespace is always removed.
+ * Reference as it goes into tag RO: for model 97 dashes are dropped and the letters a-z are
+ * upper-cased, for other models dashes are kept. Whitespace is always removed. Other letters
+ * (`ß`, `ı`) are left as they are, so validation sees them.
  */
 export function normalizeReference(model: string, reference: string): string {
   const ref = reference.replace(/\s/g, '')
-  return model === '97' ? ref.replace(/-/g, '').toUpperCase() : ref
+  return model === '97' ? upperAscii(ref.replace(/-/g, '')) : ref
 }
 
 /**
@@ -17,18 +21,26 @@ export function normalizeReference(model: string, reference: string): string {
  * @param reference Control digits + body, without the model, e.g. `163220000111111111000`.
  */
 export function isModel97Valid(reference: string): boolean {
-  const ref = reference.replace(/[\s-]/g, '').toUpperCase()
-  if (!/^\d{2}[\dA-Z]+$/.test(ref)) return false
+  if (typeof reference !== 'string') return false
+  const raw = reference.replace(/[\s-]/g, '')
+  if (!/^\d{2}[\dA-Za-z]+$/.test(raw)) return false
+  const ref = upperAscii(raw)
   return mod97(lettersToDigits(ref.slice(2)) + ref.slice(0, 2)) === 1
 }
 
 /**
- * Control digits to put in front of a model 97 reference body (digits and A-Z).
+ * Control digits to put in front of a model 97 reference body (digits and A-Z). Dashes, spaces and
+ * letter case are ignored.
  *
  * @example model97Control('3220000111111111000') // '16'
+ * @throws RangeError when the body is not a string or holds anything but digits and Latin letters
+ * (after dashes and spaces are removed): the digits would be wrong, not just unusual.
  */
 export function model97Control(body: string): string {
-  const ref = body.replace(/[\s-]/g, '').toUpperCase()
+  if (typeof body !== 'string') throw new RangeError('model 97 body must be a string')
+  const raw = body.replace(/[\s-]/g, '')
+  if (!/^[0-9A-Za-z]+$/.test(raw)) throw new RangeError('model 97 body must consist of digits and Latin letters A-Z')
+  const ref = upperAscii(raw)
   return String(98 - mod97(lettersToDigits(ref) + '00')).padStart(2, '0')
 }
 

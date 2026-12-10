@@ -6,7 +6,7 @@
 
 Build, validate and parse the **NBS IPS QR** payload: the QR code on Serbian payment slips (uplatnica) and invoices that banking apps scan to fill in a payment.
 
-- Zero runtime dependencies, TypeScript types included, ESM and CommonJS, Node 18+ and browsers.
+- Zero runtime dependencies, TypeScript types included, ESM and CommonJS, Node 20+ and browsers.
 - Rules follow the [NBS specification](https://ips.nbs.rs/PDF/pdfPreporukeValidacija.pdf) and were checked against the official validator (see [Tests](#tests)).
 - Returns the payload as a string. Render it with any QR library.
 
@@ -45,7 +45,7 @@ import QRCode from 'qrcode'
 const svg = await QRCode.toString(payload, { type: 'svg', errorCorrectionLevel: 'L' })
 ```
 
-`createIpsString` validates first and throws `IpsValidationError` (with `.errors`) on bad input. `buildIpsString` skips validation.
+`createIpsString` validates first and throws `IpsValidationError` (with `.errors`) on bad input. `buildIpsString` skips the field rules, but it still throws `RangeError` for input that would corrupt the payload: a non-text field (`paymentCode`, `reference`, `model`, `kind`, `merchantCategory`, `payeeReference`, `posReference`, `oneTimeCode`, `payerReference`) that is not a string or holds `|`, a line break (CR, LF, U+2028, U+2029) or a control character, an amount with more than 2 decimals, and a `newline` option other than `\n` or `\r\n`.
 
 ## Validation
 
@@ -62,7 +62,7 @@ isValidIps(input) // boolean
 
 | Code | Meaning |
 | --- | --- |
-| `kind.invalid` | `kind` is not `PR`, `PT`, `PK` or `EK` |
+| `kind.invalid` | `kind` is not `PR`, `PT`, `PK` or `EK` (a missing `kind` means `PR`; a non-string or empty one is invalid) |
 | `account.invalid` | payee account is not in a readable notation |
 | `account.checksum` | payee account fails its mod 97 control number |
 | `payee.required` | payee name is empty |
@@ -70,7 +70,7 @@ isValidIps(input) // boolean
 | `payee.tooManyLines` | payee has more than 3 lines |
 | `payer.tooLong` / `payer.tooManyLines` | same limits for the payer |
 | `payer.notAllowed` | payer given for PT or EK |
-| `amount.invalid` | not a finite number, negative, or 1e12 and above; PT, PK, EK also need at least 0.01 |
+| `amount.invalid` | not a finite number, negative, 1e12 and above, or more than 2 decimals (`1.005`, `0.1 + 0.2`); PT, PK, EK also need at least 0.01 |
 | `paymentCode.invalid` | not 3 digits starting with 1 or 2 |
 | `purpose.tooLong` | purpose longer than 35 characters (counted after cleaning, as one line) |
 | `model.invalid` | model is not 2 digits |
@@ -86,6 +86,40 @@ isValidIps(input) // boolean
 | `oneTimeCode.invalid` / `payerReference.invalid` | PK: JS is not 5 to 10 and RK not 5 to 8 letters and digits |
 
 Text fields are measured after cleaning, as they appear in the payload.
+
+`validateIps` checks fields, and checks them leniently: text is cleaned before it is measured, so Cyrillic or stray characters do not count as errors there. To verify a payload you scanned or received, use `validatePayload` below.
+
+### Verifying a payload
+
+```ts
+import { validatePayload } from 'ips-qr'
+
+validatePayload('K:PR|V:01|C:1|R:845000000040484987|R:160000000000000000|N:X|I:RSD1,00|SF:289')
+// ['tag.duplicate']
+validatePayload(payload) // [] when the payload passes
+```
+
+`validatePayload(payload: string): IpsError[]` is the strict check of the raw string. Its rules were tested against the official NBS validator on a set of cases (see `npm run test:nbs`); it is not a copy of that validator. Trim scanner output first: a trailing CR/LF or space is an error (`payload.whitespace`), as in NBS. `parseIpsString` followed by `validateIps` reads a payload leniently (it takes the first of two `R:` tags, cleans text, ignores tags it does not know), so it can approve a payload the banking app would refuse. `validatePayload` rejects:
+
+| Code | Meaning (NBS error) |
+| --- | --- |
+| `payload.invalid` | not a string, or empty; never throws |
+| `payload.emptySegment` | empty segment, e.g. a trailing `\|` or `\|\|` (620) |
+| `payload.malformed` | segment without `:` |
+| `payload.whitespace` | whitespace around the payload |
+| `tag.duplicate` | a tag appears twice (605) |
+| `tag.empty` | tag with no value, e.g. `S:` or `P:` (602) |
+| `tag.unknown` | tag name not in the specification (601) |
+| `tag.notUppercase` | tag name not in upper case |
+| `tag.notAllowed` | tag the kind does not carry, e.g. `O` on `K:PR` or `R` on `K:PK` |
+| `version.invalid` / `charset.invalid` | `V` is not `01` / `C` is not `1` |
+| `payee.invalidChars` / `payer.invalidChars` / `purpose.invalidChars` | N, P or S with characters outside the NBS set: Cyrillic, control characters, `\|` |
+| `purpose.multiline` | S contains a line break |
+| `account.invalid` / `payerAccount.invalid` | R or O is not exactly 18 digits (no dashes, no spaces) |
+| `amount.invalid` | I is not `RSD<digits>,<0 to 2 digits>`; `RSD1` without a comma fails |
+| `reference.invalid` | RO is not 2 digits followed by at least one letter, digit or dash (`RO:00` alone fails, 608) |
+
+On top of that it runs `validateIps` on the parsed fields, so every code of the table above can appear too. Tag order is not checked.
 
 ## Kinds and tags
 
@@ -114,6 +148,8 @@ The tag sets above come from the NBS validator, which rejects tags that are not 
 
 ## Parsing
 
+`parseIpsString` reads what is there and does not judge it. For a payload from outside, pass it to `validatePayload` as well.
+
 ```ts
 import { parseIpsString, validateIps } from 'ips-qr'
 
@@ -123,6 +159,8 @@ const { tags, input, formatErrors } = parseIpsString(payload)
 // formatErrors: [] or tag names with a broken header or amount: 'K', 'V', 'C', 'I'
 validateIps(input)
 ```
+
+A non-string argument does not throw: you get no tags and `['K', 'V', 'C', 'I']` in `formatErrors`.
 
 ## Account and IBAN
 
@@ -143,7 +181,7 @@ ibanToAccount('RS35 2600 0560 1001 6113 79') // '260005601001611379'
 ```ts
 import { isModel97Valid, model97Control, normalizeReference, describeModel97 } from 'ips-qr'
 
-model97Control('3220000111111111000') // '16'
+model97Control('3220000111111111000') // '16'; throws RangeError unless the body is digits and letters A-Z
 isModel97Valid('163220000111111111000') // true
 isModel97Valid('54567812F48K012') // true: letters count as A=10 ... Z=35
 normalizeReference('97', '81-ab12') // '81AB12': model 97 drops dashes, upper-cases
@@ -154,12 +192,15 @@ describeModel97(reference) // structure of ePlati / eUprava references (Pravilni
 
 `formatIpsAmount(1234.5)` gives `'1234,50'`. Rounding works on the decimal value, not the binary float: `1.005` gives `'1,01'` and `0.1 + 0.2` gives `'0,30'`. Throws `RangeError` for NaN and Infinity. Amounts reach `RSD999999999999,99`.
 
+The builders do not round. An amount counts its decimals in its decimal representation (what `String(amount)` shows): `10.5`, `10.50` and `0.01` are fine, `1.005`, `0.001` and `0.1 + 0.2` (0.30000000000000004) have more than 2 decimals, so `validateIps` reports `amount.invalid` and `buildIpsString` throws `RangeError`. Round money yourself (`Math.round(x * 100) / 100`) before you pass it in.
+
 ## Text cleaning
 
 NBS accepts a limited character set, so N, P, S (and RL) go through `sanitizeText` before they reach the payload:
 
 - Cyrillic is transliterated to Latin (`toLatin`: `Ђорђе Џајић` becomes `Đorđe Džajić`).
 - Typographic dashes, quotes, ellipsis, the euro sign and unusual spaces become ASCII (`–` to `-`, `“` to `"`, `€` to `EUR`). The validator rejects the en dash, so it is never passed through.
+- Text is normalised to NFC first, so `S` + a combining caron becomes `Š`.
 - Other accented Latin letters lose their marks (`é` to `e`); `čćžšđ` stay.
 - Everything else outside the NBS set is dropped, including `|`, the tag separator.
 - Runs of spaces collapse, empty lines go. Lines are joined with `\r\n`, as in the NBS example (`{ newline: '\n' }` changes that); S is a single line.

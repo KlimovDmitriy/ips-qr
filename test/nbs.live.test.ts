@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildIpsString, createIpsString, type IpsInput, type IpsPayeeInput } from '../src'
+import { buildIpsString, createIpsString, validatePayload, type IpsInput, type IpsPayeeInput } from '../src'
 
 // Opt-in: posts generated payloads to the official NBS validator.
 //   npm run test:nbs
@@ -48,7 +48,7 @@ const valid: [string, IpsInput][] = [
   ['minimal', { account: '845000000040484987', payee: 'X', amount: 10, paymentCode: '289' }],
   ['amount 0', { ...base, amount: 0 }],
   ['maximum amount', { ...base, amount: 999999999999.99 }],
-  ['rounded amount', { ...base, amount: 1.005 }],
+  ['amount with paras', { ...base, amount: 10.5 }],
   ['Cyrillic in N, P and S', { ...base, payee: 'ЈП ЕПС Београд', payer: 'Ђорђе Џајић', purpose: 'Уплата' }],
   ['typographic punctuation', { ...base, payee: 'Kirija – “oktobar”', purpose: 'A — B 10€' }],
   ['model 97 with letters', { ...base, reference: '54-567812f48k012' }],
@@ -90,5 +90,46 @@ describe.skipIf(!process.env.NBS_LIVE)('NBS validator (live)', () => {
   it('rejects what the library flags as invalid (the validator is really checking)', async () => {
     const r = await validate(buildIpsString({ ...base, account: '845000000040484988' }))
     expect(r.s.code).not.toBe(0)
+  })
+})
+
+// Payloads validatePayload rejects must be rejected by the validator too, or the strict check is stricter than NBS.
+describe.skipIf(!process.env.NBS_LIVE)('validatePayload against the NBS validator (live)', () => {
+  const ok = 'K:PR|V:01|C:1|R:845000000040484987|N:JP EPS|I:RSD10,00|SF:189'
+  it.each<[string, string]>([
+    ['duplicate R', ok.replace('|N:', '|R:160000000000000000|N:')],
+    ['unknown tag', `${ok}|X:1`],
+    ['lower-case tag', ok.replace('|N:', '|n:')],
+    ['trailing |', `${ok}|`],
+    ['amount without comma', ok.replace('RSD10,00', 'RSD10')],
+    ['Cyrillic in N', ok.replace('JP EPS', 'ЈП ЕПС')],
+    ['line break in S', `${ok}|S:one\r\ntwo`],
+    ['dashes in R', ok.replace('845000000040484987', '845-0000000404849-87')],
+    ['empty P', ok.replace('|SF', '|P:|SF')],
+    ['empty S', `${ok}|S:`],
+    ['empty M', `${ok}|M:`],
+    ['empty RO', `${ok}|RO:`],
+    ['RO with only a model', `${ok}|RO:00`],
+    ['trailing CRLF', `${ok}\r\n`],
+  ])('rejects %s', async (_name, payload) => {
+    expect(validatePayload(payload).length).toBeGreaterThan(0)
+    const r = await validate(payload)
+    expect(r.s.code, JSON.stringify(r)).not.toBe(0)
+  })
+
+  it.each<[string, string]>([
+    ['empty lines in N', ok.replace('JP EPS', 'JP EPS\r\n\r\nBALKANSKA')],
+    ['double space in N', ok.replace('JP EPS', 'JP  EPS')],
+    ['lone LF in N', ok.replace('JP EPS', 'JP EPS\nX')],
+  ])('accepts %s, like validatePayload', async (_name, payload) => {
+    expect(validatePayload(payload)).toEqual([])
+    const r = await validate(payload)
+    expect(r.s, JSON.stringify(r)).toMatchObject({ code: 0 })
+  })
+
+  it('accepts the payload that passes validatePayload', async () => {
+    expect(validatePayload(ok)).toEqual([])
+    const r = await validate(ok)
+    expect(r.s, JSON.stringify(r)).toMatchObject({ code: 0 })
   })
 })

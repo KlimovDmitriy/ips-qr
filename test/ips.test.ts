@@ -6,6 +6,8 @@ import {
   isValidIps,
   parseIpsString,
   validateIps,
+  validatePayload,
+  type IpsInput,
   type IpsPayeeInput,
   type IpsPayerInput,
 } from '../src'
@@ -60,9 +62,18 @@ describe('buildIpsString', () => {
     expect(s).toBe('K:PR|V:01|C:1|R:845000000040484987|N:X|I:RSD1,00|SF:289')
   })
 
-  it('writes the amount with decimal rounding', () => {
-    expect(buildIpsString({ ...nbsExample, amount: 1.005 })).toContain('|I:RSD1,01|')
-    expect(buildIpsString({ ...nbsExample, amount: 0.1 + 0.2 })).toContain('|I:RSD0,30|')
+  it('writes the amount with a decimal comma and two decimals', () => {
+    expect(buildIpsString({ ...nbsExample, amount: 10.5 })).toContain('|I:RSD10,50|')
+    expect(buildIpsString({ ...nbsExample, amount: 10.50 })).toContain('|I:RSD10,50|')
+    expect(buildIpsString({ ...nbsExample, amount: 0.01 })).toContain('|I:RSD0,01|')
+    expect(buildIpsString({ ...nbsExample, amount: 3 })).toContain('|I:RSD3,00|')
+  })
+
+  it('refuses amounts with more than 2 decimals instead of rounding them', () => {
+    for (const amount of [1.005, 0.1 + 0.2, 0.001, 0.005, 1e-7, 10.999]) {
+      expect(() => buildIpsString({ ...nbsExample, amount }), String(amount)).toThrow(RangeError)
+    }
+    expect(() => buildIpsString({ ...pk, amount: 1.005 })).toThrow(RangeError)
   })
 
   it('can use plain \\n inside N and P', () => {
@@ -96,6 +107,124 @@ describe('buildIpsString', () => {
     expect(validateIps(pk)).toEqual([])
     expect(buildIpsString(pk)).toBe('K:PK|V:01|C:1|I:RSD100,00|O:260005601001611379|JS:AB12345|RK:REF12345')
     expect(buildIpsString({ kind: 'PK', payerAccount: '260005601001611379' })).toBe('K:PK|V:01|C:1|O:260005601001611379')
+  })
+})
+
+describe('buildIpsString refuses structural injection', () => {
+  const fields = ['paymentCode', 'merchantCategory', 'payeeReference', 'posReference', 'model', 'reference'] as const
+
+  it.each(fields)('%s with "|", CR or LF throws', (field) => {
+    for (const bad of ['1|S:x', 'a\nb', 'a\rb', '|']) {
+      expect(() => buildIpsString({ ...nbsExample, [field]: bad }), `${field}=${JSON.stringify(bad)}`).toThrow(RangeError)
+    }
+  })
+
+  it('stops the "SF|RO" style tag injection even when no validation ran', () => {
+    expect(() => buildIpsString({ ...nbsExample, paymentCode: '189|RO:97000000000000000000000' })).toThrow(RangeError)
+    expect(() => buildIpsString({ ...nbsExample, reference: '1\r\nRL:x' })).toThrow(RangeError)
+  })
+
+  it('covers the PK fields', () => {
+    for (const field of ['oneTimeCode', 'payerReference'] as const) {
+      expect(() => buildIpsString({ ...pk, [field]: 'AB12|O:260' })).toThrow(RangeError)
+    }
+  })
+
+  it('rejects a non-string value instead of stringifying it', () => {
+    expect(() => buildIpsString({ ...nbsExample, paymentCode: 189 as unknown as string })).toThrow(RangeError)
+    expect(() => buildIpsString({ ...nbsExample, kind: ['PR', 'PT'] as unknown as 'PR' })).toThrow(RangeError)
+    expect(() => buildIpsString({ ...nbsExample, kind: { toString: () => 'PR|X:1' } as unknown as 'PR' })).toThrow(RangeError)
+  })
+
+  it('rejects "|" in kind', () => {
+    expect(() => buildIpsString({ ...nbsExample, kind: 'PR|X:1' as 'PR' })).toThrow(RangeError)
+  })
+
+  it('accepts only \\n and \\r\\n as newline', () => {
+    expect(() => buildIpsString(nbsExample, { newline: '\r\n' })).not.toThrow()
+    expect(() => buildIpsString(nbsExample, { newline: '\n' })).not.toThrow()
+    for (const newline of ['|S:x|', '$&', '\r', '', ' ', 1]) {
+      expect(() => buildIpsString(nbsExample, { newline: newline as '\n' }), JSON.stringify(newline)).toThrow(RangeError)
+    }
+  })
+
+  it('still strips "|" from the free text fields', () => {
+    expect(buildIpsString({ ...nbsExample, purpose: 'a|S:b', payer: 'x|y' })).not.toContain('|S:b')
+  })
+})
+
+describe('look-alike letters in a model 97 reference', () => {
+  it('are reported instead of being upper-cased into other characters', () => {
+    for (const ch of ['ß', 'ſ', 'ı']) {
+      const input = { ...nbsExample, reference: `12${ch}` }
+      expect(validateIps(input), ch).toContain('reference.invalid')
+      expect(() => createIpsString(input)).toThrow(IpsValidationError)
+    }
+  })
+})
+
+describe('non-string field values', () => {
+  const cases: [string, IpsInput, string][] = [
+    ['reference', { ...nbsExample, reference: 12345 as unknown as string }, 'reference.invalid'],
+    ['model', { ...nbsExample, model: 97 as unknown as string }, 'model.invalid'],
+    ['paymentCode', { ...nbsExample, paymentCode: 189 as unknown as string }, 'paymentCode.invalid'],
+    ['merchantCategory on PR', { ...nbsExample, merchantCategory: 5812 as unknown as string }, 'merchantCategory.invalid'],
+    ['merchantCategory on PT', { ...pt, merchantCategory: 5812 as unknown as string }, 'merchantCategory.invalid'],
+    ['posReference on PT', { ...pt, posReference: 12345678901234567 as unknown as string }, 'posReference.invalid'],
+    ['payeeReference', { ...nbsExample, model: '', reference: '', payeeReference: 123 as unknown as string }, 'payeeReference.invalid'],
+    ['payee', { ...nbsExample, payee: 5 as unknown as string }, 'payee.required'],
+    ['payer', { ...nbsExample, payer: 5 as unknown as string }, 'payer.invalidChars'],
+    ['purpose', { ...nbsExample, purpose: {} as unknown as string }, 'purpose.invalidChars'],
+    ['account', { ...nbsExample, account: 845000000040484987 as unknown as string }, 'account.invalid'],
+    ['payerReference', { ...pk, payerReference: 12345 as unknown as string }, 'payerReference.invalid'],
+    ['oneTimeCode', { ...pk, oneTimeCode: 12345 as unknown as string }, 'oneTimeCode.invalid'],
+    ['payerAccount', { ...pk, payerAccount: 1 as unknown as string }, 'payerAccount.invalid'],
+    ['PK purpose', { ...pk, purpose: 1 as unknown as string }, 'purpose.invalidChars'],
+    ['falsy oneTimeCode', { ...pk, oneTimeCode: 0 as unknown as string }, 'oneTimeCode.invalid'],
+  ]
+
+  it.each(cases)('%s is reported by validateIps and createIpsString throws IpsValidationError, not RangeError', (_name, input, code) => {
+    expect(validateIps(input)).toContain(code)
+    expect(() => createIpsString(input)).toThrow(IpsValidationError)
+  })
+
+  it('null and undefined still mean "not given"', () => {
+    expect(validateIps({ ...nbsExample, merchantCategory: null as unknown as string, posReference: undefined })).toEqual([])
+  })
+
+  it('buildIpsString throws RangeError instead of TypeError for non-string text', () => {
+    expect(() => buildIpsString({ ...nbsExample, payee: 5 as unknown as string })).toThrow(RangeError)
+    expect(() => buildIpsString({ ...nbsExample, purpose: 5 as unknown as string })).toThrow(RangeError)
+  })
+})
+
+describe('control characters and Unicode line breaks in code fields', () => {
+  it('throw in buildIpsString', () => {
+    for (const bad of ['1\u2028x', '1\u2029x', '1\u0000x', '1\u001fx', '1\u007fx', '1\u0085x', '1\tx']) {
+      expect(() => buildIpsString({ ...nbsExample, paymentCode: bad }), JSON.stringify(bad)).toThrow(RangeError)
+      expect(() => buildIpsString({ ...nbsExample, reference: bad }), JSON.stringify(bad)).toThrow(RangeError)
+      expect(() => buildIpsString({ ...pk, oneTimeCode: bad }), JSON.stringify(bad)).toThrow(RangeError)
+    }
+  })
+})
+
+describe('snapshot of the input', () => {
+  it('createIpsString validates and builds the same values even if a getter changes', () => {
+    let reads = 0
+    const input = { ...nbsExample }
+    Object.defineProperty(input, 'paymentCode', { get: () => (reads++ === 0 ? '189' : '189|S:evil'), enumerable: true })
+    const s = createIpsString(input)
+    expect(s).toContain('|SF:189|')
+    expect(s).not.toContain('evil')
+    expect(reads).toBe(1)
+  })
+
+  it('buildIpsString reads each field once', () => {
+    let reads = 0
+    const input = { ...nbsExample }
+    Object.defineProperty(input, 'reference', { get: () => (reads++ === 0 ? '163220000111111111000' : '1|S:evil'), enumerable: true })
+    expect(buildIpsString(input)).not.toContain('evil')
+    expect(reads).toBe(1)
   })
 })
 
@@ -216,6 +345,29 @@ describe('validateIps', () => {
       const p = parseIpsString(`K:PR|V:01|C:1|R:845000000040484987|N:X|${tag}|SF:189`)
       expect(p.formatErrors).toEqual([])
       expect(validateIps(p.input)).toEqual([])
+    }
+  })
+
+  it('rejects a non-string, empty or unknown kind', () => {
+    for (const kind of [1, [], {}, true, '', 'pr', 'XX']) {
+      expect(validateIps({ ...nbsExample, kind: kind as 'PR' }), JSON.stringify(kind)).toContain('kind.invalid')
+      expect(() => createIpsString({ ...nbsExample, kind: kind as 'PR' })).toThrow(IpsValidationError)
+    }
+    // Missing or null kind means PR.
+    expect(validateIps({ ...nbsExample, kind: undefined })).toEqual([])
+    expect(validateIps({ ...nbsExample, kind: null as unknown as 'PR' })).toEqual([])
+    expect(validateIps(null as unknown as IpsPayeeInput)).toEqual(['kind.invalid'])
+  })
+
+  it('rejects amounts with more than 2 decimals and below 0,01', () => {
+    for (const amount of [1.005, 0.1 + 0.2, 0.001, 0.005, 1e-7, 10.999, 2.675]) {
+      expect(validateIps({ ...nbsExample, amount }), String(amount)).toEqual(['amount.invalid'])
+    }
+    expect(validateIps({ ...pk, amount: 0.001 })).toEqual(['amount.invalid'])
+    expect(validateIps({ ...pt, amount: 0.005 })).toEqual(['amount.invalid'])
+    // Fine: at most 2 decimals in the decimal representation.
+    for (const amount of [10.5, 10.50, 0.01, 0.1, 1234.56, 3596.13, 19.99, 0, 999999999999.99]) {
+      expect(validateIps({ ...nbsExample, amount }), String(amount)).toEqual([])
     }
   })
 
@@ -346,5 +498,160 @@ describe('parseIpsString', () => {
   it('separates lines of N and P with \\n', () => {
     const p = parseIpsString('K:PR|V:01|C:1|N:A\r\nB|I:RSD1,00|SF:189')
     expect(p.input).toMatchObject({ payee: 'A\nB' })
+  })
+})
+
+describe('parseIpsString on bad input', () => {
+  it('does not throw on non-strings and reports a format error', () => {
+    for (const value of [undefined, null, 5, {}, ['K:PR'], Symbol.iterator]) {
+      const r = parseIpsString(value as unknown as string)
+      expect(r.tags).toEqual([])
+      expect(r.formatErrors).toEqual(['K', 'V', 'C', 'I'])
+      expect(validateIps(r.input).length).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('validatePayload', () => {
+  const ok = buildIpsString(nbsExample)
+  const okPt = buildIpsString(pt)
+  const okPk = buildIpsString(pk)
+  const base = 'K:PR|V:01|C:1|R:845000000040484987|N:JP EPS|I:RSD10,00|SF:189'
+
+  it('passes what the builders produce', () => {
+    expect(validatePayload(ok)).toEqual([])
+    expect(validatePayload(buildIpsString(nbsExample, { newline: '\n' }))).toEqual([])
+    expect(validatePayload(okPt)).toEqual([])
+    expect(validatePayload(okPk)).toEqual([])
+    expect(validatePayload(buildIpsString({ ...nbsExample, amount: 0 }))).toEqual([])
+    expect(validatePayload(buildIpsString({ ...nbsExample, payeeReference: 'ABC123', model: '', reference: '' }))).toEqual([])
+    expect(validatePayload('K:PR|V:01|C:1|R:845000000040484987|N:X|I:RSD1,|SF:189')).toEqual([])
+  })
+
+  it('does not throw on non-string input', () => {
+    for (const value of [undefined, null, 5, {}, [], '', Symbol.iterator]) {
+      expect(validatePayload(value as unknown as string)).toEqual(['payload.invalid'])
+    }
+  })
+
+  it('rejects a duplicate tag (NBS 605), e.g. two R tags', () => {
+    expect(validatePayload(base.replace('|N:', '|R:160000000000000000|N:'))).toEqual(['tag.duplicate'])
+    expect(validatePayload(`${base}|SF:289`)).toEqual(['tag.duplicate'])
+    // The lenient parser takes the first R and the validator of fields does not notice.
+    const twoR = base.replace('|N:', '|R:160000000000000000|N:')
+    expect(validateIps(parseIpsString(twoR).input)).toEqual([])
+  })
+
+  it('rejects a duplicate tag that differs only in case', () => {
+    expect(validatePayload(`${base}|sf:289`)).toEqual(expect.arrayContaining(['tag.duplicate', 'tag.notUppercase']))
+  })
+
+  it('rejects an unknown tag (NBS 601)', () => {
+    expect(validatePayload(`${base}|X:1`)).toEqual(['tag.unknown'])
+    expect(validatePayload(`${base}|ZZ:1`)).toEqual(['tag.unknown'])
+  })
+
+  it('rejects tag names that are not upper case', () => {
+    expect(validatePayload(base.replace('|N:', '|n:'))).toEqual(['tag.notUppercase'])
+    expect(validatePayload(base.replace('K:', 'k:'))).toEqual(['tag.notUppercase'])
+  })
+
+  it('rejects a trailing "|" and empty segments (NBS 620)', () => {
+    expect(validatePayload(`${base}|`)).toEqual(['payload.emptySegment'])
+    expect(validatePayload(base.replace('|N:', '||N:'))).toEqual(['payload.emptySegment'])
+    expect(validatePayload(`|${base}`)).toEqual(['payload.emptySegment'])
+  })
+
+  it('rejects a segment without a colon', () => {
+    expect(validatePayload(`${base}|junk`)).toEqual(['payload.malformed'])
+  })
+
+  it('rejects whitespace around the payload', () => {
+    expect(validatePayload(`${base}\n`)).toEqual(['payload.whitespace'])
+    expect(validatePayload(` ${base}`)).toContain('payload.whitespace')
+  })
+
+  it('rejects Cyrillic and control characters in N, P and S', () => {
+    expect(validatePayload(base.replace('JP EPS', 'ЈП ЕПС'))).toEqual(['payee.invalidChars'])
+    expect(validatePayload(`${base}|P:Pera\u0000`)).toEqual(['payer.invalidChars'])
+    expect(validatePayload(`${base}|S:Uplata\u0007`)).toEqual(['purpose.invalidChars'])
+    expect(validatePayload(`${base}|S:Уплата`)).toEqual(['purpose.invalidChars'])
+    expect(validatePayload(base.replace('JP EPS', 'JP\rEPS'))).toEqual(['payee.invalidChars'])
+    expect(validatePayload(base.replace('JP EPS', 'JP\tEPS'))).toEqual(['payee.invalidChars'])
+    // Decomposed letters are not NBS characters either: S + combining caron.
+    expect(validatePayload(base.replace('JP EPS', 'S\u030cabac'))).toEqual(['payee.invalidChars'])
+    // En dash is rejected by the NBS validator.
+    expect(validatePayload(`${base}|S:a \u2013 b`)).toEqual(['purpose.invalidChars'])
+  })
+
+  it('allows a line break in N and P but not in S', () => {
+    expect(validatePayload(base.replace('JP EPS', 'JP EPS\r\nBALKANSKA 13'))).toEqual([])
+    expect(validatePayload(base.replace('JP EPS', 'JP EPS\nBALKANSKA 13'))).toEqual([])
+    expect(validatePayload(`${base}|P:A\r\nB|S:one\r\ntwo`)).toEqual(['purpose.multiline'])
+    expect(validatePayload(`${base}|S:one\ntwo`)).toEqual(['purpose.multiline'])
+  })
+
+  it('requires R to be exactly 18 digits, without dashes or spaces', () => {
+    expect(validatePayload(base.replace('845000000040484987', '845-0000000404849-87'))).toEqual(['account.invalid'])
+    expect(validatePayload(base.replace('845000000040484987', '845 000000040484987'))).toEqual(['account.invalid'])
+    expect(validatePayload(base.replace('845000000040484987', '84500000004048498'))).toEqual(['account.invalid'])
+    expect(validatePayload(base.replace('845000000040484987', '845000000040484988'))).toEqual(['account.checksum'])
+    expect(validatePayload(okPk.replace('O:260005601001611379', 'O:260-0056010016113-79'))).toEqual(['payerAccount.invalid'])
+  })
+
+  it('requires I to be <currency><digits>,<0-2 digits>', () => {
+    for (const i of ['RSD1', 'RSD1.50', 'RSD', 'RSD,50', 'rsd1,00', 'RSD1,005', 'RSD-1,00', 'RSD1,5x', 'RSD 1,00', '1,00']) {
+      expect(validatePayload(base.replace('RSD10,00', i)), i).toContain('amount.invalid')
+    }
+    expect(validatePayload(base.replace('RSD10,00', 'EUR10,00'))).toContain('amount.invalid')
+    expect(validatePayload(base.replace('|I:RSD10,00', ''))).toContain('amount.invalid')
+  })
+
+  it('checks the header', () => {
+    expect(validatePayload(base.replace('K:PR', 'K:XX'))).toContain('kind.invalid')
+    expect(validatePayload(base.replace('V:01', 'V:02'))).toEqual(['version.invalid'])
+    expect(validatePayload(base.replace('C:1', 'C:2'))).toEqual(['charset.invalid'])
+  })
+
+  it('rejects tags with no value (NBS 602)', () => {
+    for (const tag of ['P', 'S', 'RL']) {
+      expect(validatePayload(`${base}|${tag}:`), tag).toContain('tag.empty')
+    }
+    expect(validatePayload(`${base}|RO:`)).toContain('tag.empty')
+    expect(validatePayload(`${base}|M:`)).toContain('tag.empty')
+    expect(validatePayload(base.replace('R:845000000040484987', 'R:'))).toContain('tag.empty')
+  })
+
+  it('rejects RO that is only a model (NBS 608)', () => {
+    expect(validatePayload(`${base}|RO:00`)).toEqual(['reference.invalid'])
+    expect(validatePayload(`${base}|RO:97`)).toEqual(['reference.invalid'])
+  })
+
+  it('accepts empty lines and extra spaces in N, which NBS accepts', () => {
+    expect(validatePayload(base.replace('JP EPS', 'JP  EPS\r\n\r\nBALKANSKA'))).toEqual([])
+    expect(validatePayload(base.replace('N:JP', 'N: JP'))).toEqual([])
+    expect(validatePayload(base.replace('JP EPS', 'JP EPS\r\n'))).toEqual([])
+  })
+
+  it('checks RO strictly and the field rules of validateIps', () => {
+    expect(validatePayload(`${base}|RO:97 163220000111111111000`)).toEqual(['reference.invalid'])
+    expect(validatePayload(`${base}|RO:97163220000111111111000`)).toEqual([])
+    expect(validatePayload(`${base}|RO:97163220000111111111001`)).toEqual(['reference.checksum'])
+    expect(validatePayload(base.replace('SF:189', 'SF:389'))).toEqual(['paymentCode.invalid'])
+    expect(validatePayload(base.replace('N:JP EPS|', ''))).toEqual(['payee.required'])
+    expect(validatePayload(`${base}|M:5812`)).toEqual(['merchantCategory.notAllowed'])
+    expect(validatePayload(`${base}|RL:abc|RO:9700`)).toContain('reference.exclusive')
+  })
+
+  it('rejects tags the kind does not carry', () => {
+    expect(validatePayload(`${base}|O:260005601001611379`)).toEqual(['tag.notAllowed'])
+    expect(validatePayload(`${base}|JS:AB12345`)).toEqual(['tag.notAllowed'])
+    expect(validatePayload(`${okPk}|SF:189`)).toEqual(['tag.notAllowed'])
+    expect(validatePayload(`${okPk}|N:X`)).toEqual(['tag.notAllowed'])
+  })
+
+  it('catches a payload an attacker pushed through a lenient builder', () => {
+    // paymentCode "189|S:x" would have produced two S-style tags; the strict check sees them.
+    expect(validatePayload(`${base}|S:a|S:b`)).toEqual(['tag.duplicate'])
   })
 })

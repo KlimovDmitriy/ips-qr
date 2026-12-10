@@ -1,6 +1,6 @@
 {
   "name": "ips-qr",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-dependency TypeScript library for the Serbian NBS IPS QR payment code: build, validate and parse payloads, account, IBAN and model 97 helpers.",
   "author": "Dmitriy Klimov",
   "license": "MIT",
@@ -26,13 +26,18 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
     "build": "tsup",
     "test": "vitest run",
     "test:nbs": "vitest run --config vitest.nbs.config.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm test && npm run build"
+  },
+  "publishConfig": {
+    "provenance": true,
+    "access": "public"
   },
   "keywords": [
     "ips",
@@ -55,9 +60,9 @@
     "url": "https://github.com/KlimovDmitriy/ips-qr/issues"
   },
   "devDependencies": {
-    "@types/node": "^18.19.130",
+    "@types/node": "^20.19.0",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
-    "vitest": "^2.1.9"
+    "vitest": "^4.1.12"
   }
 }
