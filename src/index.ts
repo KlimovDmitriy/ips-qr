@@ -21,6 +21,7 @@ export {
   isValidIps,
   parseIpsString,
   validateIps,
+  validatePayload,
   type IpsBuildOptions,
   type IpsError,
   type IpsInput,
