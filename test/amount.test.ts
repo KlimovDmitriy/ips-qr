@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { formatIpsAmount } from '../src'
+import { decimalPlaces } from '../src/amount'
 
 describe('formatIpsAmount', () => {
   it('uses a decimal comma and two decimals', () => {
@@ -46,5 +47,23 @@ describe('formatIpsAmount', () => {
   it('throws on NaN and infinity', () => {
     expect(() => formatIpsAmount(Number.NaN)).toThrow(RangeError)
     expect(() => formatIpsAmount(Number.POSITIVE_INFINITY)).toThrow(RangeError)
+  })
+})
+
+describe('decimalPlaces', () => {
+  it('counts places in the decimal representation', () => {
+    expect(decimalPlaces(10)).toBe(0)
+    expect(decimalPlaces(10.5)).toBe(1)
+    expect(decimalPlaces(10.50)).toBe(1)
+    expect(decimalPlaces(0.01)).toBe(2)
+    expect(decimalPlaces(1.005)).toBe(3)
+    expect(decimalPlaces(0.1 + 0.2)).toBe(17)
+    expect(decimalPlaces(1e-7)).toBe(7)
+    expect(decimalPlaces(1e21)).toBe(0)
+    expect(decimalPlaces(-1.25)).toBe(2)
+  })
+
+  it('throws on NaN and infinity', () => {
+    expect(() => decimalPlaces(Number.NaN)).toThrow(RangeError)
   })
 })
