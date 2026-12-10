@@ -105,10 +105,26 @@ describe.skipIf(!process.env.NBS_LIVE)('validatePayload against the NBS validato
     ['Cyrillic in N', ok.replace('JP EPS', 'ЈП ЕПС')],
     ['line break in S', `${ok}|S:one\r\ntwo`],
     ['dashes in R', ok.replace('845000000040484987', '845-0000000404849-87')],
+    ['empty P', ok.replace('|SF', '|P:|SF')],
+    ['empty S', `${ok}|S:`],
+    ['empty M', `${ok}|M:`],
+    ['empty RO', `${ok}|RO:`],
+    ['RO with only a model', `${ok}|RO:00`],
+    ['trailing CRLF', `${ok}\r\n`],
   ])('rejects %s', async (_name, payload) => {
     expect(validatePayload(payload).length).toBeGreaterThan(0)
     const r = await validate(payload)
     expect(r.s.code, JSON.stringify(r)).not.toBe(0)
+  })
+
+  it.each<[string, string]>([
+    ['empty lines in N', ok.replace('JP EPS', 'JP EPS\r\n\r\nBALKANSKA')],
+    ['double space in N', ok.replace('JP EPS', 'JP  EPS')],
+    ['lone LF in N', ok.replace('JP EPS', 'JP EPS\nX')],
+  ])('accepts %s, like validatePayload', async (_name, payload) => {
+    expect(validatePayload(payload)).toEqual([])
+    const r = await validate(payload)
+    expect(r.s, JSON.stringify(r)).toMatchObject({ code: 0 })
   })
 
   it('accepts the payload that passes validatePayload', async () => {

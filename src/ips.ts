@@ -106,6 +106,7 @@ export type IpsError =
   | 'tag.unknown'
   | 'tag.notUppercase'
   | 'tag.duplicate'
+  | 'tag.empty'
   | 'tag.notAllowed'
   | 'version.invalid'
   | 'charset.invalid'
@@ -122,8 +123,8 @@ export interface IpsBuildOptions {
 
 const KINDS: readonly string[] = ['PR', 'PT', 'PK', 'EK']
 
-/** Characters that would break the payload apart: the tag separator and line breaks. */
-const UNSAFE = /[|\r\n]/
+/** Characters that would break the payload apart: the tag separator, control characters and line breaks (incl. U+2028, U+2029). */
+const UNSAFE = /[|\x00-\x1f\x7f-\x9f\u2028\u2029]/
 
 /**
  * Value of a field that goes into the payload as is. Missing is '', a non-string or a value holding
@@ -132,12 +133,15 @@ const UNSAFE = /[|\r\n]/
 function plain(field: string, value: unknown): string {
   if (value === undefined || value === null) return ''
   if (typeof value !== 'string') throw new RangeError(`${field} must be a string`)
-  if (UNSAFE.test(value)) throw new RangeError(`${field} must not contain "|", CR or LF`)
+  if (UNSAFE.test(value)) throw new RangeError(`${field} must not contain "|", line breaks or control characters`)
   return value
 }
 
 /** Coerces a missing or non-string field to '' so plain JavaScript callers get an error code, not a TypeError. */
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+/** A value that is set (not undefined or null) but is not a string; the validator reports it, the builder throws on it. */
+const nonString = (v: unknown): boolean => v !== undefined && v !== null && typeof v !== 'string'
 
 const lineCount = (s: string) => s.split(/\r?\n/).length
 
@@ -156,6 +160,7 @@ function amountProblem(amount: unknown, minCents: number): boolean {
 }
 
 function validateText(input: IpsInput, errors: IpsError[]) {
+  if (nonString(input.payer)) errors.push('payer.invalidChars')
   const payer = sanitizeText(str(input.payer))
   if (payer.length > LIMITS.payer) errors.push('payer.tooLong')
   else if (lineCount(payer) > LIMITS.lines) errors.push('payer.tooManyLines')
@@ -180,12 +185,13 @@ export function validateIps(input: IpsInput): IpsError[] {
     else if (!isAccountValid(account)) errors.push('payerAccount.checksum')
     if (input.amount !== undefined && amountProblem(input.amount, 1)) errors.push('amount.invalid')
     validateText(input, errors)
-    if (singleLine(input.purpose).length > LIMITS.purpose) errors.push('purpose.tooLong')
+    if (nonString(input.purpose)) errors.push('purpose.invalidChars')
+    else if (singleLine(input.purpose).length > LIMITS.purpose) errors.push('purpose.tooLong')
     const { oneTimeCode, payerReference } = input
     const { min: jsMin, max: jsMax } = LIMITS.oneTimeCode
     const { min: rkMin, max: rkMax } = LIMITS.payerReference
-    if (oneTimeCode && !new RegExp(`^[A-Za-z0-9]{${jsMin},${jsMax}}$`).test(oneTimeCode)) errors.push('oneTimeCode.invalid')
-    if (payerReference && !new RegExp(`^[A-Za-z0-9]{${rkMin},${rkMax}}$`).test(payerReference)) errors.push('payerReference.invalid')
+    if (nonString(oneTimeCode) || (oneTimeCode && !new RegExp(`^[A-Za-z0-9]{${jsMin},${jsMax}}$`).test(oneTimeCode))) errors.push('oneTimeCode.invalid')
+    if (nonString(payerReference) || (payerReference && !new RegExp(`^[A-Za-z0-9]{${rkMin},${rkMax}}$`).test(payerReference))) errors.push('payerReference.invalid')
     return errors
   }
 
@@ -206,12 +212,14 @@ export function validateIps(input: IpsInput): IpsError[] {
   // for the amount. Other codes need at least 0,01.
   if (amountProblem(input.amount, kind === 'PR' ? 0 : 1)) errors.push('amount.invalid')
   if (!/^[12]\d{2}$/.test(str(input.paymentCode))) errors.push('paymentCode.invalid')
-  if (singleLine(input.purpose).length > LIMITS.purpose) errors.push('purpose.tooLong')
+  if (nonString(input.purpose)) errors.push('purpose.invalidChars')
+  else if (singleLine(input.purpose).length > LIMITS.purpose) errors.push('purpose.tooLong')
 
   const model = str(input.model)
   const reference = normalizeReference(model, str(input.reference))
-  if (model && !/^\d{2}$/.test(model)) errors.push('model.invalid')
-  if (reference.length > LIMITS.reference) errors.push('reference.tooLong')
+  if (nonString(input.model) || (model && !/^\d{2}$/.test(model))) errors.push('model.invalid')
+  if (nonString(input.reference)) errors.push('reference.invalid')
+  else if (reference.length > LIMITS.reference) errors.push('reference.tooLong')
   else if (reference && !/^[\dA-Za-z-]+$/.test(reference)) errors.push('reference.invalid')
   else if (model === '97' && reference && !isModel97Valid(reference)) errors.push('reference.checksum')
 
@@ -219,13 +227,16 @@ export function validateIps(input: IpsInput): IpsError[] {
   const mcc = str(input.merchantCategory)
   if (merchant && !/^\d{4}$/.test(mcc)) errors.push('merchantCategory.invalid')
   else if (!merchant && mcc) errors.push('merchantCategory.notAllowed')
+  else if (nonString(input.merchantCategory)) errors.push('merchantCategory.invalid')
   const pos = str(input.posReference)
   if (merchant && pos && !new RegExp(`^[A-Za-z0-9]{${LIMITS.posReference}}$`).test(pos)) errors.push('posReference.invalid')
   else if (!merchant && pos) errors.push('posReference.notAllowed')
+  else if (nonString(input.posReference)) errors.push('posReference.invalid')
   const rl = str(input.payeeReference)
   if (merchant && rl) errors.push('payeeReference.notAllowed')
   else if (rl.length > LIMITS.payeeReference) errors.push('payeeReference.tooLong')
   else if (rl && !/^[A-Za-z0-9]+$/.test(rl)) errors.push('payeeReference.invalid')
+  else if (nonString(input.payeeReference)) errors.push('payeeReference.invalid')
   // RO, RL and RP exclude each other.
   if ([reference, pos, rl].filter(Boolean).length > 1) errors.push('reference.exclusive')
 
@@ -344,7 +355,9 @@ const PAYER_TAGS: ReadonlySet<string> = new Set(['K', 'V', 'C', 'I', 'O', 'P', '
  *   `payer.invalidChars`, `purpose.invalidChars`), and S with a line break (`purpose.multiline`);
  * - R and O that are not exactly 18 digits, with no dashes or spaces (`account.invalid`, `payerAccount.invalid`);
  * - I that is not `RSD<digits>,<0 to 2 digits>`, so `RSD1` without a comma fails (`amount.invalid`);
- * - RO that is not 2 digits for the model followed by letters, digits and dashes (`reference.invalid`).
+ * - tags with no value, such as `S:` or `P:` (`tag.empty`, NBS 602);
+ * - RO that is not 2 digits for the model followed by at least one letter, digit or dash (`reference.invalid`);
+ *   a bare model such as `RO:00` is refused by NBS (608).
  *
  * Does not throw: anything that is not a string gives `['payload.invalid']`. Tag order is not checked.
  *
@@ -384,11 +397,16 @@ export function validatePayload(payload: string): IpsError[] {
     if (seen.has(tag)) errors.add('tag.duplicate')
     seen.add(tag)
     if (allowed && !allowed.has(tag)) errors.add('tag.notAllowed')
+    // NBS 602: "a tag must have a value".
+    if (value === '') {
+      errors.add('tag.empty')
+      continue
+    }
 
     if (tag === 'R' && !/^\d{18}$/.test(value)) errors.add('account.invalid')
     else if (tag === 'O' && !/^\d{18}$/.test(value)) errors.add('payerAccount.invalid')
     else if (tag === 'I' && !/^RSD\d+,\d{0,2}$/.test(value)) errors.add('amount.invalid')
-    else if (tag === 'RO' && !/^\d{2}[\dA-Za-z-]*$/.test(value)) errors.add('reference.invalid')
+    else if (tag === 'RO' && !/^\d{2}[\dA-Za-z-]+$/.test(value)) errors.add('reference.invalid')
     else if (tag === 'N' && !isNbsText(value)) errors.add('payee.invalidChars')
     else if (tag === 'P' && !isNbsText(value)) errors.add('payer.invalidChars')
     else if (tag === 'S') {
@@ -419,10 +437,17 @@ export function validatePayload(payload: string): IpsError[] {
  * buildIpsString({ account: '845-0000000404849-87', payee: 'JP EPS BEOGRAD', amount: 3596.13, paymentCode: '189' })
  * // 'K:PR|V:01|C:1|R:845000000040484987|N:JP EPS BEOGRAD|I:RSD3596,13|SF:189'
  */
-export function buildIpsString(input: IpsInput, options: IpsBuildOptions = {}): string {
+export function buildIpsString(original: IpsInput, options: IpsBuildOptions = {}): string {
+  // Read every field once: a getter or proxy cannot return a checked value first and another one later.
+  const input = { ...original } as IpsInput
   const nl = options?.newline ?? '\r\n'
   if (nl !== '\r\n' && nl !== '\n') throw new RangeError('newline must be "\\n" or "\\r\\n"')
-  const text = (s: string | undefined) => sanitizeText(s).replace(/\r\n/g, nl)
+  const free = (name: string, value: unknown): string | undefined => {
+    if (nonString(value)) throw new RangeError(`${name} must be a string`)
+    return value as string | undefined
+  }
+  const text = (name: string, value: unknown) => sanitizeText(free(name, value)).replace(/\r\n/g, nl)
+  const purpose = (value: unknown) => singleLine(free('purpose', value))
   const optional = (tag: string, value: string | undefined) => (value ? [`${tag}:${value.trim()}`] : [])
   const kind = plain('kind', input.kind)
   const amount = (value: number) => {
@@ -437,8 +462,8 @@ export function buildIpsString(input: IpsInput, options: IpsBuildOptions = {}): 
       'C:1',
       ...(input.amount === undefined ? [] : [amount(input.amount)]),
       `O:${normalizeAccount(str(input.payerAccount)) ?? ''}`,
-      ...optional('P', text(input.payer)),
-      ...optional('S', singleLine(input.purpose)),
+      ...optional('P', text('payer', input.payer)),
+      ...optional('S', purpose(input.purpose)),
       ...optional('JS', plain('oneTimeCode', input.oneTimeCode)),
       ...optional('RK', plain('payerReference', input.payerReference)),
     ].join('|')
@@ -451,11 +476,11 @@ export function buildIpsString(input: IpsInput, options: IpsBuildOptions = {}): 
     'V:01',
     'C:1',
     `R:${normalizeAccount(str(input.account)) ?? ''}`,
-    `N:${text(input.payee)}`,
+    `N:${text('payee', input.payee)}`,
     amount(input.amount),
-    ...optional('P', text(input.payer)),
+    ...optional('P', text('payer', input.payer)),
     `SF:${plain('paymentCode', input.paymentCode)}`,
-    ...optional('S', singleLine(input.purpose)),
+    ...optional('S', purpose(input.purpose)),
     ...optional('M', plain('merchantCategory', input.merchantCategory)),
     ...(reference ? [`RO:${model || '00'}${reference}`] : []),
     ...optional('RL', plain('payeeReference', input.payeeReference)),
@@ -469,7 +494,9 @@ export function buildIpsString(input: IpsInput, options: IpsBuildOptions = {}): 
  *
  * @throws IpsValidationError
  */
-export function createIpsString(input: IpsInput, options: IpsBuildOptions = {}): string {
+export function createIpsString(original: IpsInput, options: IpsBuildOptions = {}): string {
+  // Validate and build the same snapshot, so a getter or proxy cannot pass validation and then change.
+  const input = { ...original } as IpsInput
   const errors = validateIps(input)
   if (errors.length) throw new IpsValidationError(errors)
   return buildIpsString(input, options)
