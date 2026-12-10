@@ -45,7 +45,7 @@ import QRCode from 'qrcode'
 const svg = await QRCode.toString(payload, { type: 'svg', errorCorrectionLevel: 'L' })
 ```
 
-`createIpsString` validates first and throws `IpsValidationError` (with `.errors`) on bad input. `buildIpsString` skips the field rules, but it still throws `RangeError` for input that would corrupt the payload: a non-text field (`paymentCode`, `reference`, `model`, `kind`, `merchantCategory`, `payeeReference`, `posReference`, `oneTimeCode`, `payerReference`) that is not a string or holds `|`, CR or LF, an amount with more than 2 decimals, and a `newline` option other than `\n` or `\r\n`.
+`createIpsString` validates first and throws `IpsValidationError` (with `.errors`) on bad input. `buildIpsString` skips the field rules, but it still throws `RangeError` for input that would corrupt the payload: a non-text field (`paymentCode`, `reference`, `model`, `kind`, `merchantCategory`, `payeeReference`, `posReference`, `oneTimeCode`, `payerReference`) that is not a string or holds `|`, a line break (CR, LF, U+2028, U+2029) or a control character, an amount with more than 2 decimals, and a `newline` option other than `\n` or `\r\n`.
 
 ## Validation
 
@@ -99,7 +99,7 @@ validatePayload('K:PR|V:01|C:1|R:845000000040484987|R:160000000000000000|N:X|I:R
 validatePayload(payload) // [] when the payload passes
 ```
 
-`validatePayload(payload: string): IpsError[]` is the strict check of the raw string and agrees with the official NBS validator on what it rejects. `parseIpsString` followed by `validateIps` reads a payload leniently (it takes the first of two `R:` tags, cleans text, ignores tags it does not know), so it can approve a payload the banking app would refuse. `validatePayload` rejects:
+`validatePayload(payload: string): IpsError[]` is the strict check of the raw string. Its rules were tested against the official NBS validator on a set of cases (see `npm run test:nbs`); it is not a copy of that validator. Trim scanner output first: a trailing CR/LF or space is an error (`payload.whitespace`), as in NBS. `parseIpsString` followed by `validateIps` reads a payload leniently (it takes the first of two `R:` tags, cleans text, ignores tags it does not know), so it can approve a payload the banking app would refuse. `validatePayload` rejects:
 
 | Code | Meaning (NBS error) |
 | --- | --- |
@@ -108,6 +108,7 @@ validatePayload(payload) // [] when the payload passes
 | `payload.malformed` | segment without `:` |
 | `payload.whitespace` | whitespace around the payload |
 | `tag.duplicate` | a tag appears twice (605) |
+| `tag.empty` | tag with no value, e.g. `S:` or `P:` (602) |
 | `tag.unknown` | tag name not in the specification (601) |
 | `tag.notUppercase` | tag name not in upper case |
 | `tag.notAllowed` | tag the kind does not carry, e.g. `O` on `K:PR` or `R` on `K:PK` |
@@ -116,7 +117,7 @@ validatePayload(payload) // [] when the payload passes
 | `purpose.multiline` | S contains a line break |
 | `account.invalid` / `payerAccount.invalid` | R or O is not exactly 18 digits (no dashes, no spaces) |
 | `amount.invalid` | I is not `RSD<digits>,<0 to 2 digits>`; `RSD1` without a comma fails |
-| `reference.invalid` | RO is not 2 digits followed by letters, digits and dashes |
+| `reference.invalid` | RO is not 2 digits followed by at least one letter, digit or dash (`RO:00` alone fails, 608) |
 
 On top of that it runs `validateIps` on the parsed fields, so every code of the table above can appear too. Tag order is not checked.
 
