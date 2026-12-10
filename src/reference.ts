@@ -17,18 +17,24 @@ export function normalizeReference(model: string, reference: string): string {
  * @param reference Control digits + body, without the model, e.g. `163220000111111111000`.
  */
 export function isModel97Valid(reference: string): boolean {
+  if (typeof reference !== 'string') return false
   const ref = reference.replace(/[\s-]/g, '').toUpperCase()
   if (!/^\d{2}[\dA-Z]+$/.test(ref)) return false
   return mod97(lettersToDigits(ref.slice(2)) + ref.slice(0, 2)) === 1
 }
 
 /**
- * Control digits to put in front of a model 97 reference body (digits and A-Z).
+ * Control digits to put in front of a model 97 reference body (digits and A-Z). Dashes, spaces and
+ * letter case are ignored.
  *
  * @example model97Control('3220000111111111000') // '16'
+ * @throws RangeError when the body is not a string or holds anything but digits and Latin letters
+ * (after dashes and spaces are removed): the digits would be wrong, not just unusual.
  */
 export function model97Control(body: string): string {
+  if (typeof body !== 'string') throw new RangeError('model 97 body must be a string')
   const ref = body.replace(/[\s-]/g, '').toUpperCase()
+  if (!/^[0-9A-Z]+$/.test(ref)) throw new RangeError('model 97 body must consist of digits and Latin letters A-Z')
   return String(98 - mod97(lettersToDigits(ref) + '00')).padStart(2, '0')
 }
 
