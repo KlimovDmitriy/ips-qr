@@ -66,3 +66,19 @@ describe('LIMITS', () => {
     expect(LIMITS.lines).toBe(3)
   })
 })
+
+describe('Unicode normalisation', () => {
+  it('composes base letter + combining mark before cleaning', () => {
+    expect(sanitizeText('S\u030cabac')).toBe('\u0160abac')
+    expect(sanitizeText('S\u030cabac')).toBe('Šabac')
+    expect(sanitizeText('C\u030cac\u030cak Z\u030cupa')).toBe('Čačak Župa')
+    expect(sanitizeText('D\u0301ord\u0301e')).not.toContain('\u0301')
+    // Precomposed and decomposed input give the same payload text.
+    expect(sanitizeText('Đoković Ćirić')).toBe(sanitizeText('Đoković Ćirić'.normalize('NFD')))
+  })
+
+  it('keeps accent stripping for other Latin letters', () => {
+    expect(sanitizeText('e\u0301')).toBe('e')
+    expect(sanitizeText('Zürich')).toBe('Zurich')
+  })
+})

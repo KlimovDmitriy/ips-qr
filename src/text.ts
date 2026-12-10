@@ -50,6 +50,18 @@ export function toLatin(text: string): string {
  */
 const NBS_DISALLOWED = /[^A-Za-zČčĆćŽžŠšĐđ0-9 !"#$%&'()*+,\-./:;<=>?@[\]^_{}~`\r\n]/g
 
+const NBS_ONLY = /^[A-Za-zČčĆćŽžŠšĐđ0-9 !"#$%&'()*+,\-./:;<=>?@[\]^_{}~`]*$/
+
+/**
+ * True when the text consists of characters the NBS validator accepts in N, P and S, as is, with no
+ * cleaning: no Cyrillic, no control characters, no `|`. Lines may be separated by `\r\n` or `\n`
+ * unless `singleLine` is set, where any line break is rejected.
+ */
+export function isNbsText(text: string, options: { singleLine?: boolean } = {}): boolean {
+  if (typeof text !== 'string') return false
+  return (options.singleLine ? [text] : text.split(/\r\n|\n/)).every(line => NBS_ONLY.test(line))
+}
+
 /** Typographic characters that have a plain ASCII equivalent. */
 function asciiPunctuation(s: string): string {
   return s
@@ -75,6 +87,9 @@ function keepAllowed(s: string): string {
  * - Anything else outside the NBS character set is dropped, including `|` (the tag separator).
  * - Runs of spaces collapse, each line is trimmed, empty lines are removed.
  *
+ * Text is normalised to NFC first, so a letter written as base + combining mark (`S` + U+030C) is
+ * the same as the precomposed one (`Š`).
+ *
  * Lines are joined with `\r\n`, as in the NBS example, or with a space when `singleLine` is set
  * (tags S and RL are single-line).
  *
@@ -82,7 +97,7 @@ function keepAllowed(s: string): string {
  * @param options `singleLine`: join lines with a space instead of `\r\n`.
  */
 export function sanitizeText(text: string | undefined, options: { singleLine?: boolean } = {}): string {
-  return keepAllowed(asciiPunctuation(toLatin(text ?? '')))
+  return keepAllowed(asciiPunctuation(toLatin((text ?? '').normalize('NFC'))))
     .split(/\r\n|\r|\n/)
     .map(l => l.replace(/ {2,}/g, ' ').trim())
     .filter(Boolean)
