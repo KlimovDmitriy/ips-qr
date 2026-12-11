@@ -11,7 +11,7 @@ Build, validate and parse the **NBS IPS QR** payload: the QR code on Serbian pay
 - Returns the payload as a string. Render it with any QR library.
 - Text the code cannot carry (Russian or Ukrainian Cyrillic, `ö`, `ł`) is transliterated, and `inspectText` tells you what was changed.
 
-It is the code behind the free generator at **https://uplatnica.minitoolbox.app**.
+It is the code behind the free generator at **https://uplatnice.rs**.
 
 ## Install
 
@@ -250,7 +250,7 @@ The live suite POSTs payloads as `text/plain` to `https://nbs.rs/QRcode/api/qr/v
 
 ## Links
 
-- Live demo: https://uplatnica.minitoolbox.app, a free generator of Serbian payment slips built on this code
+- Live demo: https://uplatnice.rs, a free generator of Serbian payment slips built on this code
 - NBS recommendations: https://ips.nbs.rs/PDF/pdfPreporukeValidacija.pdf
 - NBS validator and generator: https://ips.nbs.rs/sr_lat/qr-validacija-generisanje
 
