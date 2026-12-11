@@ -1,4 +1,4 @@
-export { LIMITS, sanitizeText, toLatin } from './text'
+export { LIMITS, inspectText, isNbsText, sanitizeText, toLatin, type TextReport } from './text'
 export {
   accountToIban,
   formatAccount,
