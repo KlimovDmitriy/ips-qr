@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+Documentation only: the live demo moved to https://uplatnice.rs. No code changes.
+
 ## 0.3.0
 
 Text cleaning no longer loses letters without a word. Until now `sanitizeText` dropped every letter outside the Serbian alphabet that had no accent to strip: `Юлия Яковлева` reached the QR code as `li kovleva`, `Paweł` as `Pawe`, `Straße` as `Strae`.
