@@ -12,6 +12,7 @@
  */
 import { isAccountValid, normalizeAccount } from './account'
 import { MAX_AMOUNT_CENTS, decimalPlaces, formatIpsAmount, toCents } from './amount'
+import { upperAscii } from './mod97'
 import { isModel97Valid, normalizeReference } from './reference'
 import { LIMITS, isNbsText, sanitizeText } from './text'
 
@@ -286,7 +287,7 @@ export function parseIpsString(payload: string): ParsedIps {
   const parts = typeof payload === 'string' ? payload.trim().split('|') : []
   const tags: [string, string][] = parts.map((part) => {
     const i = part.indexOf(':')
-    return i < 0 ? [part, ''] : [part.slice(0, i).toUpperCase(), part.slice(i + 1)]
+    return i < 0 ? [part, ''] : [upperAscii(part.slice(0, i)), part.slice(i + 1)]
   })
   const get = (tag: string) => tags.find(([t]) => t === tag)?.[1] ?? ''
   const has = (tag: string) => tags.some(([t]) => t === tag)
@@ -351,13 +352,14 @@ const PAYER_TAGS: ReadonlySet<string> = new Set(['K', 'V', 'C', 'I', 'O', 'P', '
  * - unknown tags (`tag.unknown`), tags not in upper case (`tag.notUppercase`), duplicate tags
  *   (`tag.duplicate`) and tags the kind does not carry, such as `O` on `K:PR` (`tag.notAllowed`);
  * - a header other than `V:01`, `C:1` (`version.invalid`, `charset.invalid`);
- * - N, P and S with characters outside the NBS set: Cyrillic, control characters (`payee.invalidChars`,
+ * - N, P and S with characters outside the NBS set: Cyrillic, letters such as `ö` or `ł`, control characters (`payee.invalidChars`,
  *   `payer.invalidChars`, `purpose.invalidChars`), and S with a line break (`purpose.multiline`);
  * - R and O that are not exactly 18 digits, with no dashes or spaces (`account.invalid`, `payerAccount.invalid`);
  * - I that is not `RSD<digits>,<0 to 2 digits>`, so `RSD1` without a comma fails (`amount.invalid`);
  * - tags with no value, such as `S:` or `P:` (`tag.empty`, NBS 602);
  * - RO that is not 2 digits for the model followed by at least one letter, digit or dash (`reference.invalid`);
- *   a bare model such as `RO:00` is refused by NBS (608).
+ *   a bare model such as `RO:00` is refused by NBS (608), and so is a model 97 reference with dashes or
+ *   lower-case letters;
  *
  * Does not throw: anything that is not a string gives `['payload.invalid']`. Tag order is not checked.
  *
@@ -387,7 +389,7 @@ export function validatePayload(payload: string): IpsError[] {
       continue
     }
     const name = segment.slice(0, i)
-    const tag = name.toUpperCase()
+    const tag = upperAscii(name)
     const value = segment.slice(i + 1)
     if (name !== tag) errors.add('tag.notUppercase')
     if (!PAYEE_TAGS.has(tag) && !PAYER_TAGS.has(tag)) {
@@ -407,6 +409,8 @@ export function validatePayload(payload: string): IpsError[] {
     else if (tag === 'O' && !/^\d{18}$/.test(value)) errors.add('payerAccount.invalid')
     else if (tag === 'I' && !/^RSD\d+,\d{0,2}$/.test(value)) errors.add('amount.invalid')
     else if (tag === 'RO' && !/^\d{2}[\dA-Za-z-]+$/.test(value)) errors.add('reference.invalid')
+    // Model 97 goes in as one run of digits and capital letters: NBS refuses dashes and lower case there (608).
+    else if (tag === 'RO' && value.startsWith('97') && !/^[\dA-Z]+$/.test(value)) errors.add('reference.invalid')
     else if (tag === 'N' && !isNbsText(value)) errors.add('payee.invalidChars')
     else if (tag === 'P' && !isNbsText(value)) errors.add('payer.invalidChars')
     else if (tag === 'S') {

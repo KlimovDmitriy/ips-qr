@@ -237,6 +237,40 @@ describe('Cyrillic input', () => {
   })
 })
 
+describe('letters outside the Serbian alphabet', () => {
+  const input: IpsPayeeInput = {
+    account: '840000000000000000',
+    payee: 'Юлия Яковлева',
+    amount: 100,
+    payer: 'Щербаков Ёжик',
+    paymentCode: '289',
+    purpose: 'Оплата за ёлку',
+  }
+
+  it('are transliterated, not dropped', () => {
+    expect(buildIpsString(input)).toBe(
+      'K:PR|V:01|C:1|R:840000000000000000|N:Julija Jakovleva|I:RSD100,00|P:Ščerbakov Jožik|SF:289|S:Oplata za jolku',
+    )
+    const s = buildIpsString({ ...input, payee: 'Paweł Świątek', payer: 'Jörg Müller, Straße 5', purpose: 'Łódź' })
+    expect(s).toContain('|N:Pawel Swiatek|')
+    expect(s).toContain('|P:Jorg Muller, Strasse 5|')
+    expect(s).toContain('|S:Lodz')
+  })
+
+  it('give a payload that passes the strict check', () => {
+    expect(validatePayload(buildIpsString({ ...input, account: '845000000040484987' }))).toEqual([])
+  })
+
+  it('count against the limits as written in the payload', () => {
+    // 35 letters, each of them two in Latin.
+    expect(validateIps({ ...input, purpose: 'Щ'.repeat(18) })).toContain('purpose.tooLong')
+    expect(validateIps({ ...input, purpose: 'Щ'.repeat(17) })).not.toContain('purpose.tooLong')
+    expect(validateIps({ ...input, payee: 'Ю'.repeat(36) })).toContain('payee.tooLong')
+    // Text that is dropped as a whole is missing, not valid.
+    expect(validateIps({ ...input, payee: '日本語' })).toContain('payee.required')
+  })
+})
+
 describe('characters outside the NBS set', () => {
   const tag = (name: string, field: 'payee' | 'purpose' | 'payer', text: string) =>
     buildIpsString({ ...nbsExample, [field]: text }).split('|').find(t => t.startsWith(`${name}:`))
@@ -554,6 +588,10 @@ describe('validatePayload', () => {
   it('rejects tag names that are not upper case', () => {
     expect(validatePayload(base.replace('|N:', '|n:'))).toEqual(['tag.notUppercase'])
     expect(validatePayload(base.replace('K:', 'k:'))).toEqual(['tag.notUppercase'])
+    // The long s and the dotless i are not lower-case forms of S and I.
+    expect(validatePayload(`${base}|\u017f:x`)).toEqual(['tag.unknown'])
+    expect(parseIpsString(`${base}|\u017f:x`).input.purpose).toBe('')
+    expect(parseIpsString(base.replace('|I:', '|\u0131:')).formatErrors).toEqual(['I'])
   })
 
   it('rejects a trailing "|" and empty segments (NBS 620)', () => {
@@ -576,8 +614,11 @@ describe('validatePayload', () => {
     expect(validatePayload(`${base}|P:Pera\u0000`)).toEqual(['payer.invalidChars'])
     expect(validatePayload(`${base}|S:Uplata\u0007`)).toEqual(['purpose.invalidChars'])
     expect(validatePayload(`${base}|S:Уплата`)).toEqual(['purpose.invalidChars'])
-    expect(validatePayload(base.replace('JP EPS', 'JP\rEPS'))).toEqual(['payee.invalidChars'])
     expect(validatePayload(base.replace('JP EPS', 'JP\tEPS'))).toEqual(['payee.invalidChars'])
+    // Letters outside the Serbian Latin alphabet and the backslash are rejected by the NBS validator too.
+    expect(validatePayload(base.replace('JP EPS', 'Müller'))).toEqual(['payee.invalidChars'])
+    expect(validatePayload(`${base}|P:Paweł`)).toEqual(['payer.invalidChars'])
+    expect(validatePayload(`${base}|S:a\\b`)).toEqual(['purpose.invalidChars'])
     // Decomposed letters are not NBS characters either: S + combining caron.
     expect(validatePayload(base.replace('JP EPS', 'S\u030cabac'))).toEqual(['payee.invalidChars'])
     // En dash is rejected by the NBS validator.
@@ -587,6 +628,8 @@ describe('validatePayload', () => {
   it('allows a line break in N and P but not in S', () => {
     expect(validatePayload(base.replace('JP EPS', 'JP EPS\r\nBALKANSKA 13'))).toEqual([])
     expect(validatePayload(base.replace('JP EPS', 'JP EPS\nBALKANSKA 13'))).toEqual([])
+    // NBS accepts a lone CR in N as well.
+    expect(validatePayload(base.replace('JP EPS', 'JP EPS\rBALKANSKA 13'))).toEqual([])
     expect(validatePayload(`${base}|P:A\r\nB|S:one\r\ntwo`)).toEqual(['purpose.multiline'])
     expect(validatePayload(`${base}|S:one\ntwo`)).toEqual(['purpose.multiline'])
   })
@@ -637,6 +680,11 @@ describe('validatePayload', () => {
     expect(validatePayload(`${base}|RO:97 163220000111111111000`)).toEqual(['reference.invalid'])
     expect(validatePayload(`${base}|RO:97163220000111111111000`)).toEqual([])
     expect(validatePayload(`${base}|RO:97163220000111111111001`)).toEqual(['reference.checksum'])
+    // Model 97 is one run of digits and capital letters; other models may carry dashes and lower case.
+    expect(validatePayload(`${base}|RO:9716-3220000111111111000`)).toEqual(['reference.invalid'])
+    expect(validatePayload(`${base}|RO:9754567812F48K012`)).toEqual([])
+    expect(validatePayload(`${base}|RO:9754567812f48k012`)).toEqual(['reference.invalid'])
+    expect(validatePayload(`${base}|RO:11ab-12-34`)).toEqual([])
     expect(validatePayload(base.replace('SF:189', 'SF:389'))).toEqual(['paymentCode.invalid'])
     expect(validatePayload(base.replace('N:JP EPS|', ''))).toEqual(['payee.required'])
     expect(validatePayload(`${base}|M:5812`)).toEqual(['merchantCategory.notAllowed'])

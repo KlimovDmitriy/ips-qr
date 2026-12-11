@@ -130,3 +130,10 @@ describe('non-ASCII look-alikes of Latin letters', () => {
     expect(normalizeReference('97', 'ab12')).toBe('AB12')
   })
 })
+
+describe('describeModel97 on a non-string', () => {
+  it('returns null', () => {
+    expect(describeModel97(undefined as unknown as string)).toBeNull()
+    expect(describeModel97(123 as unknown as string)).toBeNull()
+  })
+})
