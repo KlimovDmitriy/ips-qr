@@ -60,7 +60,7 @@
     "url": "https://github.com/KlimovDmitriy/ips-qr/issues"
   },
   "devDependencies": {
-    "@types/node": "^20.19.0",
+    "@types/node": "^26.6.11",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
