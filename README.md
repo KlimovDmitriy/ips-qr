@@ -9,6 +9,7 @@ Build, validate and parse the **NBS IPS QR** payload: the QR code on Serbian pay
 - Zero runtime dependencies, TypeScript types included, ESM and CommonJS, Node 20+ and browsers.
 - Rules follow the [NBS specification](https://ips.nbs.rs/PDF/pdfPreporukeValidacija.pdf) and were checked against the official validator (see [Tests](#tests)).
 - Returns the payload as a string. Render it with any QR library.
+- Text the code cannot carry (Russian or Ukrainian Cyrillic, `ö`, `ł`) is transliterated, and `inspectText` tells you what was changed.
 
 It is the code behind the free generator at **https://uplatnica.minitoolbox.app**.
 
@@ -44,6 +45,8 @@ import QRCode from 'qrcode'
 
 const svg = await QRCode.toString(payload, { type: 'svg', errorCorrectionLevel: 'L' })
 ```
+
+The library does not limit the size of the whole payload. The NBS annex caps the QR code at version 13, which holds 425 bytes at level `L` and 331 at `M`. A payload with every text field at its limit and full of two-byte letters (`č`, `š`) can be longer than that, so check the byte length if your input can get there.
 
 `createIpsString` validates first and throws `IpsValidationError` (with `.errors`) on bad input. `buildIpsString` skips the field rules, but it still throws `RangeError` for input that would corrupt the payload: a non-text field (`paymentCode`, `reference`, `model`, `kind`, `merchantCategory`, `payeeReference`, `posReference`, `oneTimeCode`, `payerReference`) that is not a string or holds `|`, a line break (CR, LF, U+2028, U+2029) or a control character, an amount with more than 2 decimals, and a `newline` option other than `\n` or `\r\n`.
 
@@ -113,11 +116,11 @@ validatePayload(payload) // [] when the payload passes
 | `tag.notUppercase` | tag name not in upper case |
 | `tag.notAllowed` | tag the kind does not carry, e.g. `O` on `K:PR` or `R` on `K:PK` |
 | `version.invalid` / `charset.invalid` | `V` is not `01` / `C` is not `1` |
-| `payee.invalidChars` / `payer.invalidChars` / `purpose.invalidChars` | N, P or S with characters outside the NBS set: Cyrillic, control characters, `\|` |
+| `payee.invalidChars` / `payer.invalidChars` / `purpose.invalidChars` | N, P or S with characters outside the NBS set: Cyrillic, letters such as `ö` or `ł`, control characters, `\`, `\|` |
 | `purpose.multiline` | S contains a line break |
 | `account.invalid` / `payerAccount.invalid` | R or O is not exactly 18 digits (no dashes, no spaces) |
 | `amount.invalid` | I is not `RSD<digits>,<0 to 2 digits>`; `RSD1` without a comma fails |
-| `reference.invalid` | RO is not 2 digits followed by at least one letter, digit or dash (`RO:00` alone fails, 608) |
+| `reference.invalid` | RO is not 2 digits followed by at least one letter, digit or dash (`RO:00` alone fails, 608); with model 97, RO holds a dash or a lower-case letter (608) |
 
 On top of that it runs `validateIps` on the parsed fields, so every code of the table above can appear too. Tag order is not checked.
 
@@ -174,7 +177,7 @@ accountToIban('260-0056010016113-79') // 'RS35260005601001611379'
 ibanToAccount('RS35 2600 0560 1001 6113 79') // '260005601001611379'
 ```
 
-`accountToIban` and `ibanToAccount` return `null` when the notation is unreadable or a check digit is wrong.
+`accountToIban` and `ibanToAccount` return `null` when the notation is unreadable or a check digit is wrong. `normalizeAccount`, `isAccountValid`, `accountToIban` and `ibanToAccount` do not throw on a value that is not a string: they return `null` or `false`.
 
 ## Reference number, model 97
 
@@ -188,6 +191,10 @@ normalizeReference('97', '81-ab12') // '81AB12': model 97 drops dashes, upper-ca
 describeModel97(reference) // structure of ePlati / eUprava references (Pravilnik 14a, 24b, 24a) or null
 ```
 
+### Other models
+
+Only model 97 has a control number the library checks. Serbian regulation defines the algorithm for model 97 alone (NBS decision on payment order forms, item 9). The NBS recommendations mention model 11 as one used in practice, but no regulation gives its algorithm, and the NBS validator accepts any reference under it. So for model 11, as for every model other than 97, `validateIps` checks the characters (letters, digits, dash) and the length, not a control digit.
+
 ## Amount
 
 `formatIpsAmount(1234.5)` gives `'1234,50'`. Rounding works on the decimal value, not the binary float: `1.005` gives `'1,01'` and `0.1 + 0.2` gives `'0,30'`. Throws `RangeError` for NaN and Infinity. Amounts reach `RSD999999999999,99`.
@@ -196,14 +203,39 @@ The builders do not round. An amount counts its decimals in its decimal represen
 
 ## Text cleaning
 
-NBS accepts a limited character set, so N, P, S (and RL) go through `sanitizeText` before they reach the payload:
+The NBS recommendations allow "numbers, letters and special characters" in N, P and S and list the special ones; the official validator takes the letters A-Z, a-z and `ČĆŽŠĐ čćžšđ` only. Cyrillic, `ö`, `é`, `ł`, the backslash, the en dash or `€` make it reject the code. So N, P and S go through `sanitizeText` before they reach the payload:
 
-- Cyrillic is transliterated to Latin (`toLatin`: `Ђорђе Џајић` becomes `Đorđe Džajić`).
-- Typographic dashes, quotes, ellipsis, the euro sign and unusual spaces become ASCII (`–` to `-`, `“` to `"`, `€` to `EUR`). The validator rejects the en dash, so it is never passed through.
+- Serbian Cyrillic is transliterated to Latin (`toLatin`: `Ђорђе Џајић` becomes `Đorđe Džajić`, `ЉУБИЦА` becomes `LJUBICA`).
+- Other Cyrillic is transliterated to the Serbian Latin letters: Russian, Ukrainian, Belarusian, Bulgarian, Macedonian, and the extra Kazakh and Tajik letters. `Юлия Щербакова` becomes `Julija Ščerbakova`, `Васильев` becomes `Vasiljev`, `Димитър` becomes `Dimitar`.
+- Other Latin letters lose their marks or are spelled out: `é` to `e`, `ö` to `o`, `ń` to `n`, `ł` to `l`, `ß` to `ss`, `æ` to `ae`, `þ` to `th`. `čćžšđ` stay.
+- Typographic dashes, quotes, ellipsis, the euro sign and unusual spaces become ASCII (`–` to `-`, `“` to `"`, `€` to `EUR`). Compatibility forms too: `ǆ` to `dž`, `ﬁ` to `fi`, `²` to `2`, `№` to `No`. A backslash becomes `/`.
+- `|`, the tag separator, becomes a space.
+- Everything else outside the NBS set is dropped: other scripts, emoji, signs such as `§` or `°`.
 - Text is normalised to NFC first, so `S` + a combining caron becomes `Š`.
-- Other accented Latin letters lose their marks (`é` to `e`); `čćžšđ` stay.
-- Everything else outside the NBS set is dropped, including `|`, the tag separator.
 - Runs of spaces collapse, empty lines go. Lines are joined with `\r\n`, as in the NBS example (`{ newline: '\n' }` changes that); S is a single line.
+
+A transliterated name is longer than the original (`Щ` is `Šč`), and the limits apply to the text as written in the payload.
+
+### Telling the user what changed
+
+The QR code cannot carry `Jörg` or `Юлия` as typed. `inspectText` cleans the text like `sanitizeText` and reports what the cleaning cost, so you can show a warning:
+
+```ts
+import { inspectText } from 'ips-qr'
+
+inspectText('Zoë Щербаков 😀')
+// { text: 'Zoe Ščerbakov', approximated: ['ë', 'Щ'], dropped: ['😀'] }
+
+const { text, approximated, dropped } = inspectText(form.purpose, { singleLine: true }) // tag S
+if (approximated.length || dropped.length) warn(`The QR code will say "${text}"`)
+```
+
+- `text` is what `sanitizeText` returns and what the builders write.
+- `approximated` lists the letters that were written approximately (accent removed, foreign letter spelled out), each once, in input order.
+- `dropped` lists the characters that were removed with nothing in their place. Invisible characters (control and format characters) are removed without a mention.
+- Serbian Cyrillic, typographic punctuation and whitespace clean-up are exact, so they are not reported.
+
+`isNbsText(text, { singleLine })` is the strict counterpart: `true` when the text is already in the NBS character set and needs no cleaning.
 
 `LIMITS` exports the field limits (`payee: 70`, `payer: 70`, `purpose: 35`, `reference: 23`, ...).
 

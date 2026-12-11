@@ -1,6 +1,6 @@
 {
   "name": "ips-qr",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Zero-dependency TypeScript library for the Serbian NBS IPS QR payment code: build, validate and parse payloads, account, IBAN and model 97 helpers.",
   "author": "Dmitriy Klimov",
   "license": "MIT",
