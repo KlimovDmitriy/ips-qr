@@ -1,4 +1,4 @@
-import { mod97 } from './mod97'
+import { mod97, upperAscii } from './mod97'
 
 /**
  * Parses a Serbian payee account into the 18 digits that go into tag R.
@@ -7,9 +7,10 @@ import { mod97 } from './mod97'
  * zero-padded to 13), `845-404849-87` (short account part, padded to 13 digits) and a bare
  * `845000000040484987`. Whitespace is ignored. Does not check the control number.
  *
- * @returns The 18 digits, or `null` when the notation cannot be parsed.
+ * @returns The 18 digits, or `null` when the notation cannot be parsed or the input is not a string.
  */
 export function normalizeAccount(input: string): string | null {
+  if (typeof input !== 'string') return null
   const raw = input.replace(/\s/g, '')
   if (/^\d{18}$/.test(raw)) return raw
   const m = raw.match(/^(\d{3})-(\d{1,13})-(\d{2})$/)
@@ -59,7 +60,8 @@ export function accountToIban(input: string): string | null {
  * @returns The 18 digits, or `null` when the IBAN is malformed or any check fails.
  */
 export function ibanToAccount(iban: string): string | null {
-  const s = iban.replace(/\s/g, '').toUpperCase()
+  if (typeof iban !== 'string') return null
+  const s = upperAscii(iban.replace(/\s/g, ''))
   const m = s.match(/^RS(\d{2})(\d{18})$/)
   if (!m) return null
   // Move "RS" + check digits to the end; R = 27, S = 28.

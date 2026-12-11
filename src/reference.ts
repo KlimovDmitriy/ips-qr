@@ -1,7 +1,4 @@
-import { lettersToDigits, mod97 } from './mod97'
-
-/** Upper-cases a-z only: `toUpperCase` would turn the German sharp s into SS and a dotless i into I. */
-const upperAscii = (s: string): string => s.replace(/[a-z]/g, c => c.toUpperCase())
+import { lettersToDigits, mod97, upperAscii } from './mod97'
 
 /**
  * Reference as it goes into tag RO: for model 97 dashes are dropped and the letters a-z are
@@ -67,9 +64,10 @@ export interface Model97Structure {
  * Only the parts the Pravilnik names are returned; the system letter and the free characters
  * are not interpreted.
  *
- * @returns The matched structure, or `null` for a classic reference and for near misses.
+ * @returns The matched structure, or `null` for a classic reference, for near misses and for a non-string.
  */
 export function describeModel97(reference: string): Model97Structure | null {
+  if (typeof reference !== 'string') return null
   const body = reference.slice(2)
   let m = /^(\d{3})(\d{5})(\d{2})S([A-Z])[0-9A-Z]{9}$/.exec(body)
   if (m) return { kind: '14a', parts: { municipality: m[1], jbkjs: m[2], year: m[3], system: m[4] } }

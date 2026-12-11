@@ -107,6 +107,10 @@ describe('ibanToAccount', () => {
     expect(ibanToAccount('rs35 2600 0560 1001 6113 79')).toBe('260005601001611379')
   })
 
+  it('does not take the long s for an S', () => {
+    expect(ibanToAccount('R\u017f35260005601001611379')).toBeNull()
+  })
+
   it('rejects wrong IBAN check digits', () => {
     expect(ibanToAccount('RS36260005601001611379')).toBeNull()
     expect(ibanToAccount('RS00260005601001611379')).toBeNull()
@@ -129,5 +133,16 @@ describe('ibanToAccount', () => {
       if (BigInt(`${bban}2728${cc}`) % BigInt(97) === BigInt(1)) check = c
     }
     expect(ibanToAccount(`RS${String(check).padStart(2, '0')}${bban}`)).toBeNull()
+  })
+})
+
+describe('non-string input', () => {
+  it('gives null or false instead of a TypeError', () => {
+    for (const value of [undefined, null, 845000000040484987, {}, []] as unknown as string[]) {
+      expect(normalizeAccount(value)).toBeNull()
+      expect(isAccountValid(value)).toBe(false)
+      expect(accountToIban(value)).toBeNull()
+      expect(ibanToAccount(value)).toBeNull()
+    }
   })
 })

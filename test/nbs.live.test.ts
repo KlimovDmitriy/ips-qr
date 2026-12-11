@@ -51,6 +51,10 @@ const valid: [string, IpsInput][] = [
   ['amount with paras', { ...base, amount: 10.5 }],
   ['Cyrillic in N, P and S', { ...base, payee: 'ЈП ЕПС Београд', payer: 'Ђорђе Џајић', purpose: 'Уплата' }],
   ['typographic punctuation', { ...base, payee: 'Kirija – “oktobar”', purpose: 'A — B 10€' }],
+  ['Russian Cyrillic', { ...base, payee: 'Юлия Яковлева', payer: 'Щербаков Ёжик\nподъезд 3', purpose: 'Оплата за ёлку' }],
+  ['Ukrainian, Bulgarian and Macedonian Cyrillic', { ...base, payee: 'Київ Їжак Євген', payer: 'Димитър Ѓорѓе Ќирил', purpose: 'Қазақстан' }],
+  ['Latin letters of other languages', { ...base, payee: 'Paweł Świątek, Łódź', payer: 'Jörg Müller\nStraße 5', purpose: 'Æsir Þór İstanbul Ðorðe' }],
+  ['compatibility forms and a backslash', { ...base, payee: 'ǆ ﬁ m² № 5 ½', payer: 'Bulevar 12\\4', purpose: '2×3 x\u030c 日本 §' }],
   ['model 97 with letters', { ...base, reference: '54-567812f48k012' }],
   ['model 00 with dashes', { ...base, model: '00', reference: '0014-1234-12' }],
   ['three lines of N', { ...base, payee: 'Čigra doo\nKnez Mihailova 5\nLeskovac' }],
@@ -111,6 +115,11 @@ describe.skipIf(!process.env.NBS_LIVE)('validatePayload against the NBS validato
     ['empty RO', `${ok}|RO:`],
     ['RO with only a model', `${ok}|RO:00`],
     ['trailing CRLF', `${ok}\r\n`],
+    ['ö in N', ok.replace('JP EPS', 'Jörg')],
+    ['ł in P', ok.replace('|SF', '|P:Paweł|SF')],
+    ['backslash in S', `${ok}|S:a\\b`],
+    ['dash in a model 97 reference', `${ok}|RO:9716-3220000111111111000`],
+    ['lower-case letters in a model 97 reference', `${ok}|RO:9754567812f48k012`],
   ])('rejects %s', async (_name, payload) => {
     expect(validatePayload(payload).length).toBeGreaterThan(0)
     const r = await validate(payload)
@@ -121,6 +130,10 @@ describe.skipIf(!process.env.NBS_LIVE)('validatePayload against the NBS validato
     ['empty lines in N', ok.replace('JP EPS', 'JP EPS\r\n\r\nBALKANSKA')],
     ['double space in N', ok.replace('JP EPS', 'JP  EPS')],
     ['lone LF in N', ok.replace('JP EPS', 'JP EPS\nX')],
+    ['lone CR in N', ok.replace('JP EPS', 'JP EPS\rX')],
+    ['typographic quotes of the NBS table', `${ok}|S:“a” ‘b’ „c”`],
+    ['model 11 reference, which nobody checks', `${ok}|RO:11ab-12-34`],
+    ['model 97 reference with capital letters', `${ok}|RO:9754567812F48K012`],
   ])('accepts %s, like validatePayload', async (_name, payload) => {
     expect(validatePayload(payload)).toEqual([])
     const r = await validate(payload)
